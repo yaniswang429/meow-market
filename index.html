@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#1b1838">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>喵喵夜市一筆逛</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    font-family: "PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; }
+  body { background: radial-gradient(circle at 50% 10%, #3a2f62, #14112a 70%); }
+  #stage { position: absolute; left: 0; top: 0; width: 540px; height: 1040px; transform-origin: 0 0; overflow: hidden; pointer-events: none; border-radius: 6px; }
+  /* the canvas lives outside the scaled stage and is sized in real device pixels */
+  #cv { position: absolute; left: 0; top: 0; touch-action: none; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+  #stage .scr, #stage button { pointer-events: auto; }
+  .hide { display: none !important; }
+  button { font-family: inherit; cursor: pointer; border: 0; touch-action: manipulation; }
+
+  /* HUD */
+  .hb { position: absolute; top: 12px; width: 52px; height: 48px; border-radius: 24px; background: rgba(255,255,255,.14); border: 2px solid rgba(255,255,255,.25);
+    font-size: 22px; color: #fff; }
+  #bPause { left: 12px; }
+  #hudBot { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; justify-content: center; gap: 12px; }
+  #hudBot button { position: relative; width: 132px; height: 76px; border-radius: 24px; background: linear-gradient(#fff8e8, #ffe3b0); color: #6a3d1f; font-size: 28px; font-weight: 900;
+    box-shadow: 0 5px 0 #c98a3c, 0 10px 18px rgba(0,0,0,.35); display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+  #hudBot button small { font-size: 16px; margin-top: 4px; }
+  #hudBot button i { position: absolute; top: -8px; right: -6px; min-width: 28px; height: 28px; border-radius: 14px; background: #ff4f6d; color: #fff;
+    font-style: normal; font-size: 16px; line-height: 28px; padding: 0 7px; box-shadow: 0 2px 0 #b8283f; }
+  #hudBot button.off { opacity: .45; }
+  #hudBot button:active, .btn:active { transform: translateY(4px); box-shadow: 0 1px 0 #c98a3c; }
+
+  /* screens */
+  .scr { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; }
+  .panel { justify-content: center; background: rgba(15,10,35,.6); z-index: 10; }
+  .card { width: 460px; background: linear-gradient(#fffaf0, #fff1dc); border-radius: 30px; padding: 24px 26px 22px; text-align: center; color: #5a3420;
+    box-shadow: 0 8px 0 #d99a55, 0 18px 50px rgba(0,0,0,.5); border: 4px solid #ffd59a; position: relative; }
+  .btn { display: block; width: 100%; margin: 12px auto 0; padding: 15px 10px; border-radius: 20px; font-size: 22px; font-weight: 900;
+    background: linear-gradient(#ff7a59, #f0563a); color: #fff; box-shadow: 0 5px 0 #b8391f; text-shadow: 0 1px 0 rgba(0,0,0,.2); }
+  .btn.alt { background: linear-gradient(#fff6e6, #ffe8c4); color: #8a4f2a; box-shadow: 0 5px 0 #d9a066; text-shadow: none; }
+  .btn.gold { background: linear-gradient(#ffd45c, #f5a623); color: #6a3d00; box-shadow: 0 5px 0 #c27c0e; text-shadow: none; }
+  .btn.purple { background: linear-gradient(#a57cf0, #7b52d6); box-shadow: 0 5px 0 #5534a8; }
+  .btn.teal { background: linear-gradient(#4fd1b5, #22a88b); box-shadow: 0 5px 0 #157a63; }
+  .btn small { font-size: 15px; }
+  .trow { display: flex; gap: 12px; } .trow .btn { font-size: 19px; }
+  .st { color: #e7d9c8; } .st.on { color: #ffc107; text-shadow: 0 2px 0 #e09a00; }
+  .coins { position: absolute; right: 14px; top: 14px; background: rgba(0,0,0,.35); border: 2px solid rgba(255,215,120,.5); border-radius: 20px; padding: 6px 14px; font-weight: 900; color: #ffd66b; font-size: 19px; }
+
+  /* title */
+  #scrTitle { justify-content: flex-start; padding-top: 7%; }
+  .logo { text-align: center; }
+  .logo .l1 { font-size: 84px; font-weight: 900; color: #fff3c4; line-height: 1; letter-spacing: 6px;
+    text-shadow: 0 0 18px rgba(255,170,60,.9), 0 5px 0 #e2572f, 0 9px 0 #8e2a17, 0 14px 22px rgba(0,0,0,.5); }
+  .logo .l2 { display: inline-block; margin-top: 14px; font-size: 32px; font-weight: 900; color: #fff; letter-spacing: 10px; padding: 5px 14px 5px 24px; border-radius: 16px;
+    background: linear-gradient(#ff5f7e, #e0335a); box-shadow: 0 4px 0 #9c1f3d, 0 0 20px rgba(255,80,130,.6); transform: rotate(-3deg); }
+  .logo .l3 { font-size: 17px; color: #ffe2b8; margin-top: 14px; font-weight: bold; letter-spacing: 1px; text-shadow: 0 2px 4px rgba(0,0,0,.6); }
+  .tmenu { width: 370px; margin-top: auto; margin-bottom: 7%; }
+  .tmenu .btn { margin-top: 11px; }
+  #bDaily small { background: #fff; color: #e0335a; padding: 1px 8px; border-radius: 10px; font-size: 13px; vertical-align: middle; margin-left: 4px; }
+  .toggles { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+  .tg { flex: 1; padding: 12px 4px; border-radius: 16px; background: #e4d8ca; color: #9a8572; font-size: 17px; font-weight: bold; }
+  .tg.on { background: #8fd18a; color: #fff; box-shadow: 0 4px 0 #62a85d; }
+  .ttg { position: absolute; left: 14px; top: 14px; display: flex; gap: 8px; }
+  .ttg .tg { flex: none; width: 48px; height: 44px; padding: 0; border-radius: 22px; font-size: 20px; background: rgba(0,0,0,.35); color: #fff; border: 2px solid rgba(255,255,255,.25); }
+  .ttg .tg.on { background: rgba(0,0,0,.35); box-shadow: none; }
+
+  /* select */
+  #scrSelect, #scrAlbum { background: linear-gradient(rgba(20,16,44,.82), rgba(30,20,50,.92)); padding: 18px 22px 0; }
+  .shead { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .shead h2 { margin: 0; color: #fff3c4; font-size: 30px; flex: 1; text-align: center; text-shadow: 0 0 12px rgba(255,170,60,.7); }
+  .back { width: 58px; height: 52px; border-radius: 18px; background: rgba(255,255,255,.15); font-size: 24px; color: #fff; border: 2px solid rgba(255,255,255,.25); }
+  .tot { color: #ffd66b; font-weight: 900; font-size: 20px; min-width: 64px; text-align: right; }
+  .list { width: 100%; overflow-y: auto; flex: 1; margin-top: 10px; padding-bottom: 40px; touch-action: pan-y; }
+  .ctitle { color: #fff; font-weight: 900; font-size: 20px; padding: 10px 16px; border-radius: 16px; margin: 16px 0 10px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 0 rgba(0,0,0,.25); }
+  .ctitle small { font-size: 14px; opacity: .92; font-weight: bold; }
+  .lvgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .lv { height: 92px; border-radius: 18px; background: linear-gradient(#fff9ec, #ffe9c6); box-shadow: 0 5px 0 #c98a3c; color: #6a3d1f; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; }
+  .lv b { font-size: 28px; line-height: 1; } .lvst { font-size: 14px; margin-top: 4px; letter-spacing: 1px; }
+  .lv.locked { background: #3a3352; color: #7d7497; box-shadow: 0 5px 0 #26213a; }
+  .lv.next { background: linear-gradient(#fff3a8, #ffd45c); box-shadow: 0 5px 0 #c27c0e, 0 0 16px rgba(255,210,80,.7); }
+  .lv.boss::after { content: '招牌'; position: absolute; top: -7px; right: -5px; background: #ff4f6d; color: #fff; font-size: 11px; font-weight: 900; padding: 2px 6px; border-radius: 8px; }
+
+  /* album */
+  .agrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .al { height: 106px; border-radius: 18px; background: rgba(255,255,255,.08); border: 2px solid rgba(255,255,255,.12); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 2px; color: #fff; }
+  .al canvas { width: 76px; height: 76px; }
+  .al span { font-size: 12.5px; font-weight: bold; white-space: nowrap; overflow: hidden; max-width: 92px; }
+  .al.no span { color: #8c84a8; }
+
+  /* intro / result */
+  #inNum { font-size: 16px; color: #fff; font-weight: 900; display: inline-block; padding: 3px 14px; border-radius: 12px; }
+  #inName { font-size: 32px; font-weight: 900; margin: 8px 0 2px; color: #e2572f; }
+  .pv { display: block; margin: 0 auto; }
+  .rule { background: #fff; border-radius: 18px; padding: 10px 14px; font-size: 17px; line-height: 1.5; text-align: left; margin-top: 8px; border: 2px solid #ffe1b0; display: flex; gap: 10px; align-items: center; }
+  .rule canvas { flex: none; width: 52px; height: 52px; }
+  #inGoal { margin-top: 12px; font-size: 17px; line-height: 1.55; }
+  #inGoal small { color: #a3836a; font-size: 14px; }
+  #reTitle { font-size: 36px; font-weight: 900; color: #e2572f; }
+  #reStars { font-size: 60px; margin: 0; letter-spacing: 6px; }
+  #reStars .st.pop { animation: pop .45s cubic-bezier(.2,1.8,.4,1); display: inline-block; }
+  @keyframes pop { 0% { transform: scale(.2) rotate(-30deg); } 100% { transform: scale(1) rotate(0); } }
+  #reSnack { animation: swing 2.4s ease-in-out infinite; }
+  @keyframes swing { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg) translateY(-4px); } }
+  #reInfo { font-size: 18px; line-height: 1.6; } #reInfo small { font-size: 15px; color: #a3836a; }
+  .say { margin-top: 6px; background: #fff; border-radius: 16px; padding: 8px 12px; font-size: 16px; font-weight: bold; color: #6a3d1f; border: 2px solid #ffe1b0; }
+  #flash { position: absolute; z-index: 30; left: 50%; bottom: 118px; width: max-content; max-width: 480px; text-align: center; transform: translateX(-50%); background: rgba(30,18,50,.92); color: #fff; padding: 11px 22px; border-radius: 18px; font-size: 19px; font-weight: bold; pointer-events: none; border: 2px solid rgba(255,210,120,.6); }
+
+  /* stall */
+  #stallUi { position: absolute; left: 0; right: 0; bottom: 0; height: 400px; background: linear-gradient(#fffaf0, #ffecd0); border-radius: 30px 30px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.4); padding: 14px 16px 10px; display: flex; flex-direction: column; }
+  #stallHud .back { position: absolute; left: 12px; top: 12px; }
+  .tabs { display: flex; gap: 6px; }
+  .tab { flex: 1; padding: 10px 0; border-radius: 14px; background: #f1dfc6; color: #8a5a3a; font-size: 16px; font-weight: 900; }
+  .tab.on { background: #ff7a59; color: #fff; box-shadow: 0 3px 0 #b8391f; }
+  .opts { flex: 1; overflow-y: auto; margin-top: 10px; touch-action: pan-y; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; align-content: start; }
+  .op { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 18px; background: #fff; border: 3px solid #f6dcb5; color: #6a3d1f; text-align: left; min-height: 70px; }
+  .op canvas { flex: none; width: 64px; height: 64px; }
+  .op b { display: block; font-size: 16px; } .op small { font-size: 13px; color: #a3836a; font-weight: bold; }
+  .op.eq { border-color: #ff7a59; background: #fff3e8; }
+  .op.no { opacity: .55; }
+
+  /* how to */
+  #howCv { display: block; margin: 6px auto 0; border-radius: 20px; }
+  #howTxt { font-size: 18px; line-height: 1.6; margin-top: 10px; min-height: 86px; }
+  .dots { display: flex; gap: 8px; justify-content: center; margin-top: 8px; } .dots i { width: 10px; height: 10px; border-radius: 5px; background: #e8cfae; } .dots i.on { background: #ff7a59; width: 24px; }
+  .mx { position: absolute; right: 14px; top: 12px; width: 44px; height: 44px; border-radius: 22px; background: #f3e4d2; color: #8a5a3a; font-size: 20px; }
+  .mt { font-size: 30px; font-weight: 900; color: #e2572f; margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="stage">
+  <!-- play HUD -->
+  <div id="hud" class="scr hide" style="pointer-events:none">
+    <button id="bPause" class="hb">⏸</button>
+    <div id="hudBot">
+      <button id="bUndo">↶<small>撤回</small></button>
+      <button id="bRestart">⟲<small>重來</small></button>
+      <button id="bHint">🏮<small>提示</small><i id="hintN">3</i></button>
+    </div>
+  </div>
+
+  <!-- title -->
+  <div id="scrTitle" class="scr">
+    <div class="ttg"><button id="tgSfx" class="tg on">🔊</button><button id="tgBgm" class="tg on">🎵</button></div>
+    <div class="coins" id="tCoins">🪙 0</div>
+    <div class="logo">
+      <div class="l1">喵喵夜市</div>
+      <div class="l2">一筆逛</div>
+      <div class="l3">陪黑糖一筆畫逛完整條夜市！</div>
+    </div>
+    <div class="tmenu">
+      <button class="btn" id="bPlay">🏮 開始逛夜市</button>
+      <button class="btn purple" id="bDaily">📅 每日一筆<small id="dailyTag">NEW</small></button>
+      <div class="trow">
+        <button class="btn gold" id="bStall">🛒 我的小攤</button>
+        <button class="btn teal" id="bAlbum">📖 小吃圖鑑</button>
+      </div>
+      <button class="btn alt" id="bHow">❓ 玩法說明</button>
+    </div>
+  </div>
+
+  <!-- level select -->
+  <div id="scrSelect" class="scr hide">
+    <div class="shead"><button class="back" id="bSelBack">◀</button><h2>選擇夜市</h2><div class="tot" id="totStars">⭐0</div></div>
+    <div class="list" id="lvList"></div>
+  </div>
+
+  <!-- album -->
+  <div id="scrAlbum" class="scr hide">
+    <div class="shead"><button class="back" id="bAlBack">◀</button><h2>小吃圖鑑</h2><div class="tot" id="alCount">0/60</div></div>
+    <div class="list" id="alList"></div>
+  </div>
+
+  <!-- my stall -->
+  <div id="stallHud" class="scr hide" style="pointer-events:none">
+    <button class="back" id="bStBack" style="pointer-events:auto">◀</button>
+    <div class="coins" id="sCoins">🪙 0</div>
+    <div id="stallUi" style="pointer-events:auto">
+      <div class="tabs" id="stTabs"></div>
+      <div class="opts" id="stOpts"></div>
+    </div>
+  </div>
+
+  <!-- level intro -->
+  <div id="scrIntro" class="scr panel hide">
+    <div class="card">
+      <div id="inNum">士林夜市 1-1</div>
+      <div id="inName">大雞排</div>
+      <canvas id="inCv" class="pv"></canvas>
+      <div id="inRules"></div>
+      <div id="inGoal"></div>
+      <div class="trow"><button class="btn alt" id="bInBack">返回</button><button class="btn" id="bInGo">出發！</button></div>
+    </div>
+  </div>
+
+  <!-- pause -->
+  <div id="scrPause" class="scr panel hide">
+    <div class="card">
+      <div class="mt">休息一下</div>
+      <button class="btn" id="bResume">▶ 繼續逛</button>
+      <button class="btn alt" id="bPRestart">⟲ 重新開始</button>
+      <button class="btn alt" id="bPHow">❓ 玩法說明</button>
+      <button class="btn alt" id="bQuit">🏠 回選單</button>
+      <div class="toggles"><button id="tgSfx2" class="tg on">🔊 音效</button><button id="tgBgm2" class="tg on">🎵 音樂</button></div>
+    </div>
+  </div>
+
+  <!-- result -->
+  <div id="scrResult" class="scr panel hide">
+    <div class="card">
+      <div id="reTitle">吃到了！</div>
+      <div id="reStars"></div>
+      <canvas id="reSnack" class="pv"></canvas>
+      <div id="reInfo"></div>
+      <div class="say" id="reSay"></div>
+      <div class="trow"><button class="btn alt" id="bReRetry">⟲ 再逛一次</button><button class="btn" id="bReNext">下一攤 ▶</button></div>
+      <button class="btn alt" id="bReMenu">選擇夜市</button>
+    </div>
+  </div>
+
+  <!-- how to play -->
+  <div id="scrHow" class="scr panel hide">
+    <div class="card">
+      <button class="mx" id="bHowX">✕</button>
+      <div class="mt" id="howT">玩法說明</div>
+      <canvas id="howCv"></canvas>
+      <div id="howTxt"></div>
+      <div class="dots" id="howDots"></div>
+      <div class="trow"><button class="btn alt" id="bHowP">◀ 上一張</button><button class="btn" id="bHowN">下一張 ▶</button></div>
+    </div>
+  </div>
+
+  <!-- generic modal -->
+  <div id="scrModal" class="scr panel hide"><div class="card" id="mCard"></div></div>
+
+  <div id="flash" class="hide"></div>
+</div>
+<script src="core.js"></script>
+<script src="data.js"></script>
+<script src="levels.js"></script>
+<script src="art.js"></script>
+<script src="game.js"></script>
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
