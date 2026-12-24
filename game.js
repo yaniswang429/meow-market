@@ -13,32 +13,152 @@ const ease = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 const NLV = LV.length;
 
 /* ================= save ================= */
-const SAVE_KEY = 'meowmarket_v1';
+const SAVE_KEY = 'meowmarket_v1', PROFILES_KEY = 'meowmarket_profiles';
 const PRICE = { lantern: 30, cart: [0, 120, 160, 220], sign: [0, 100, 160, 220], lamp: [0, 90, 140, 180], seat: [0, 80, 100, 140], deco: [80, 50, 60, 70, 60, 110] };
-function defSave() { return { v: 1, t: 0, coins: 0, lanterns: 3, stars: {}, best: {}, album: {}, own: { cart: [0], sign: [0], lamp: [0], seat: [0], deco: [] }, eq: { cart: 0, sign: 0, lamp: 0, seat: 0, deco: {}, feat: -1 }, daily: {}, sfx: true, bgm: true, seen: {} }; }
+function cleanName(n) { return String(n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 10); }
+const esc = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+// t = last change, et = last economy change (coins / lanterns / stall); daily[day] = { s, t: tenths of a second, up: uploaded }
+function defSave() { return { v: 2, name: '', t: 0, et: 0, coins: 0, lanterns: 3, stars: {}, best: {}, album: {}, own: { cart: [0], sign: [0], lamp: [0], seat: [0], deco: [] }, eq: { cart: 0, sign: 0, lamp: 0, seat: 0, deco: {}, feat: -1 }, daily: {}, sfx: true, bgm: true, seen: {} }; }
 function cleanSave(o) {
   const d = defSave();
   if (!o || typeof o !== 'object') return d;
   const num = (v, lo, hi, def) => { v = Math.round(Number(v)); return isFinite(v) && v >= lo && v <= hi ? v : def; };
-  d.t = num(o.t, 0, 1e15, 0); d.coins = num(o.coins, 0, 1e7, 0); d.lanterns = num(o.lanterns, 0, 999, 3);
+  d.name = cleanName(o.name);
+  d.t = num(o.t, 0, 1e15, 0); d.et = num(o.et, 0, 1e15, 0); d.coins = num(o.coins, 0, 1e7, 0); d.lanterns = num(o.lanterns, 0, 999, 3);
   for (const k in (o.stars || {})) { const id = num(k, 1, NLV, 0), s = num(o.stars[k], 1, 3, 0); if (id && s) d.stars[id] = s; }
   for (const k in (o.best || {})) { const id = num(k, 1, NLV, 0), s = num(o.best[k], 1, 36000, 0); if (id && s) d.best[id] = s; }
-  for (const k in (o.album || {})) { const id = num(k, 1, NLV, 0); if (id) d.album[id] = 1; }
+  for (const k in (o.album || {})) { const id = num(k, 1, NLV, 0); if (id && o.album[k]) d.album[id] = 1; }
   for (const c of ['cart', 'sign', 'lamp', 'seat']) { const a = (o.own && Array.isArray(o.own[c])) ? o.own[c] : []; d.own[c] = [...new Set([0, ...a.map(x => num(x, 0, 3, 0))])]; }
   d.own.deco = [...new Set(((o.own && Array.isArray(o.own.deco)) ? o.own.deco : []).map(x => num(x, 0, 5, -1)).filter(x => x >= 0))];
-  const eq = o.eq || {};
+  const eq = (o.eq && typeof o.eq === 'object') ? o.eq : {};
   for (const c of ['cart', 'sign', 'lamp', 'seat']) { const v = num(eq[c], 0, 3, 0); d.eq[c] = d.own[c].includes(v) ? v : 0; }
   for (const k in (eq.deco || {})) { const v = num(k, 0, 5, -1); if (v >= 0 && d.own.deco.includes(v) && eq.deco[k]) d.eq.deco[v] = 1; }
   const f = num(eq.feat, -1, NLV, -1); d.eq.feat = f > 0 && d.album[f] ? f : -1;
-  for (const k in (o.daily || {})) { const day = num(k, 0, 1e6, -1), r = o.daily[k]; if (day >= 0 && r) d.daily[day] = { t: num(r.t, 1, 36000, 36000), s: num(r.s, 1, 3, 1) }; }
+  const tenths = Number(o.v) >= 2; // v1 kept daily times in whole seconds
+  for (const k in (o.daily || {})) { const day = num(k, 1, 1e6, -1), r = o.daily[k]; if (day < 0 || !r || typeof r !== 'object') continue; const t = num(tenths ? r.t : r.t * 10, 1, 36000, 0), s = num(r.s, 1, 3, 0); if (t && s) d.daily[day] = { s, t, up: r.up === true }; }
   d.sfx = o.sfx !== false; d.bgm = o.bgm !== false;
   for (const k in (o.seen || {})) if (/^[a-z0-9_]{1,16}$/.test(k)) d.seen[k] = 1;
   return d;
 }
+const betterDaily = (a, b) => !b || a.s > b.s || (a.s === b.s && a.t < b.t); // a beats b?
+// a = this device, b = the cloud copy
+function mergeSave(a, b) {
+  const m = cleanSave(a); b = cleanSave(b);
+  for (const id in b.stars) m.stars[id] = Math.max(m.stars[id] || 0, b.stars[id]);
+  for (const id in b.best) if (!m.best[id] || b.best[id] < m.best[id]) m.best[id] = b.best[id];
+  for (const id in b.album) m.album[id] = 1;
+  for (const d in b.daily) if (betterDaily(b.daily[d], m.daily[d])) m.daily[d] = Object.assign({}, b.daily[d]); // keeps b's upload flag (cloud copies arrive as uploaded)
+  // things bought anywhere stay bought
+  for (const c in b.own) b.own[c].forEach(v => { if (!m.own[c].includes(v)) m.own[c].push(v); });
+  // wallet + stall look: whichever copy changed them last
+  if (b.et > m.et) { m.coins = b.coins; m.lanterns = b.lanterns; m.eq = JSON.parse(JSON.stringify(b.eq)); m.et = b.et; }
+  for (const k in b.seen) m.seen[k] = 1;
+  m.t = Math.max(m.t, b.t);
+  m.name = m.name || b.name;
+  return cleanSave(m);
+}
 let save = defSave();
 try { save = cleanSave(JSON.parse(localStorage.getItem(SAVE_KEY) || 'null')); } catch (e) { save = defSave(); }
-function persist() { save.t = Date.now(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { } }
-const totalStars = () => Object.values(save.stars).reduce((a, b) => a + b, 0);
+function persistQuiet() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { } storeProfile(); }
+// kind: 'eco' = coins / lanterns / stall changed, 'all' = progress + economy; both go to the cloud. No kind = local only (sound, tutorial flags)
+function persist(kind) {
+  const now = Date.now();
+  if (kind === 'eco' || kind === 'all') save.et = now;
+  if (kind) save.t = now;
+  persistQuiet();
+  if (kind && typeof Cloud !== 'undefined') Cloud.schedule(kind === 'eco' ? 2500 : 400);
+}
+function loadProfiles() { try { const p = JSON.parse(localStorage.getItem(PROFILES_KEY) || '{}'); return p && typeof p === 'object' ? p : {}; } catch (e) { return {}; } }
+function storeProfile() {
+  if (!save.name) return;
+  const p = loadProfiles(); p[save.name] = save;
+  try { localStorage.setItem(PROFILES_KEY, JSON.stringify(p)); } catch (e) { }
+}
+const totalStars = sv => Object.values((sv || save).stars).reduce((a, b) => a + b, 0);
+const clearedCount = sv => Object.keys((sv || save).stars).length;
+const fmtT10 = t => { const m = Math.floor(t / 600), r = (t % 600) / 10; return (m ? m + ':' + (r < 10 ? '0' : '') : '') + r.toFixed(1) + (m ? '' : ' 秒'); };
+
+/* ================= 雲端進度 + 線上排行榜（Firebase Realtime Database REST） =================
+   /market/s/<key>       = { n, v: 存檔 JSON, d }                          ← 同一個名稱就能讀回進度
+   /market/b/<key>       = { n, r: 星星×100+過關數, st, lv, d }             ← 夜市榜
+   /market/d/<day>/<key> = { n, c: (3-星)×100000+時間(0.1秒), s, t, d }     ← 今日一筆榜 */
+const Cloud = (() => {
+  const local = /^(localhost|127\.0\.0\.1|)$/.test(location.hostname);
+  const qp = local ? new URLSearchParams(location.search).get('db') : '';
+  const URL0 = qp === 'off' ? '' : String(qp || window.MARKET_DB_URL || '').replace(/\/+$/, ''); // ?db=off (local tests) = no cloud
+  const keyOf = n => Array.from(n).map(ch => ch.codePointAt(0).toString(36)).join('_');
+  function req(path, query, opts) {
+    opts = Object.assign({ cache: 'no-store' }, opts || {});
+    let timer = 0;
+    if (typeof AbortController !== 'undefined') { const c = new AbortController(); timer = setTimeout(() => c.abort(), 8000); opts.signal = c.signal; }
+    if (opts.body) opts.headers = { 'Content-Type': 'application/json' };
+    return fetch(URL0 + path + '.json' + (query || ''), opts).then(r => { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  // only recent daily runs travel to the cloud (keeps the record small); older ones stay on the device
+  const recentDaily = dl => { const o = {}, d0 = C.dayNumber() - 60; for (const k in dl) if (+k >= d0) o[k] = { s: dl[k].s, t: dl[k].t }; return o; };
+  const cloudFields = sv => ({ v: 2, t: sv.t, et: sv.et, coins: sv.coins, lanterns: sv.lanterns, stars: sv.stars, best: sv.best, album: sv.album, own: sv.own, eq: sv.eq, daily: recentDaily(sv.daily), seen: sv.seen });
+  const dailyScore = r => (3 - r.s) * 100000 + r.t;
+  const CL = {
+    on: !!URL0, busy: null, again: false, timer: 0, keyOf, dailyScore,
+    get(name) {
+      return req('/market/s/' + keyOf(name)).then(rec => {
+        if (!rec || typeof rec.v !== 'string') return null;
+        let o; try { o = JSON.parse(rec.v); } catch (e) { return null; }
+        const sv = cleanSave(o); sv.name = name;
+        for (const k in sv.daily) sv.daily[k].up = true; // what came from the cloud is already there
+        return sv;
+      });
+    },
+    put(sv) {
+      const k = keyOf(sv.name), st = totalStars(sv), lv = clearedCount(sv);
+      return req('/market/s/' + k, '', { method: 'PUT', body: JSON.stringify({ n: sv.name, v: JSON.stringify(cloudFields(sv)), d: { '.sv': 'timestamp' } }) })
+        .then(() => req('/market/b/' + k, '', { method: 'PUT', body: JSON.stringify({ n: sv.name, r: st * 100 + lv, st, lv, d: { '.sv': 'timestamp' } }) }));
+    },
+    // daily runs that improved and haven't been uploaded yet (the rules only accept better runs)
+    putDaily(sv) {
+      const k = keyOf(sv.name), jobs = [], today = C.dayNumber();
+      for (const key in sv.daily) {
+        const r = sv.daily[key], day = +key;
+        if (r.up) continue;
+        if (day < today - 1) { r.up = true; continue; } // old days: keep locally only
+        const c = dailyScore(r);
+        jobs.push(req('/market/d/' + day + '/' + k, '', { method: 'PUT', body: JSON.stringify({ n: sv.name, c, s: r.s, t: r.t, d: { '.sv': 'timestamp' } }) })
+          .then(() => { r.up = true; }, e => { if (/HTTP 40[013]/.test(e.message)) r.up = true; else throw e; }));
+      }
+      return Promise.all(jobs).then(() => persistQuiet());
+    },
+    // read cloud → merge → write back, so older progress never overwrites newer
+    sync() {
+      if (!URL0 || !save.name || typeof fetch !== 'function') return Promise.resolve(false);
+      if (CL.busy) { CL.again = true; return CL.busy; }
+      const name = save.name;
+      CL.busy = CL.get(name).then(cloud => {
+        if (save.name !== name) return false;
+        if (cloud) { save = mergeSave(save, cloud); persistQuiet(); onSaveChanged(); }
+        return CL.put(save).then(() => CL.putDaily(save)).then(() => true);
+      }).catch(() => false)
+        .then(v => { CL.busy = null; if (CL.again) { CL.again = false; CL.schedule(300); } return v; });
+      return CL.busy;
+    },
+    schedule(ms) { if (!URL0 || !save.name) return; clearTimeout(CL.timer); CL.timer = setTimeout(() => CL.sync(), ms == null ? 800 : ms); },
+    board() {
+      return req('/market/b', '?orderBy=%22r%22&limitToLast=100').then(obj => Object.values(obj || {}).filter(e =>
+        e && typeof e.n === 'string' && e.n.length >= 1 && e.n.length <= 24 && [e.st, e.lv].every(v => typeof v === 'number' && isFinite(v) && v >= 0)));
+    },
+    dailyBoard(day) {
+      return req('/market/d/' + day, '?orderBy=%22c%22&limitToFirst=100').then(obj => Object.values(obj || {}).filter(e =>
+        e && typeof e.n === 'string' && e.n.length >= 1 && e.n.length <= 24 && [e.c, e.s, e.t].every(v => typeof v === 'number' && isFinite(v) && v > 0)));
+    },
+  };
+  return CL;
+})();
+function onSaveChanged() {
+  try {
+    if (G.scene === 'title') refreshTitle();
+    else if (G.scene === 'stall') renderStall();
+    if (G.w) updateHud();
+  } catch (e) { }
+}
 const unlocked = id => id === 1 || !!save.stars[id - 1] || !!save.stars[id];
 const snackOf = def => D.SNACKS[def.daily ? (def.day % D.SNACKS.length) : def.id - 1];
 
@@ -254,9 +374,10 @@ function showIntro(def) {
     const c = document.createElement('canvas'); d.appendChild(c); mechIcon(c, k);
     const s = document.createElement('div'); s.innerHTML = h; d.appendChild(s); box.appendChild(d);
   }
-  const best = def.daily ? save.daily[def.day] : (save.stars[def.id] ? { s: save.stars[def.id], t: save.best[def.id] } : null);
+  const db0 = def.daily && save.daily[def.day];
+  const best = def.daily ? (db0 ? { s: db0.s, tx: fmtT10(db0.t) } : null) : (save.stars[def.id] ? { s: save.stars[def.id], tx: save.best[def.id] ? fmtTime(save.best[def.id]) : '' } : null);
   $('inGoal').innerHTML = '<span style="white-space:nowrap">⭐ 逛完</span>　<span style="white-space:nowrap">⭐⭐ 不用提示</span><br><span style="white-space:nowrap">⭐⭐⭐ 不用提示，' + fmtTime(def.par) + ' 內逛完</span>' +
-    (best ? '<br><small>最佳紀錄：' + '⭐'.repeat(best.s) + (best.t ? '　' + fmtTime(best.t) : '') + '</small>' : '');
+    (best ? '<br><small>最佳紀錄：' + '⭐'.repeat(best.s) + (best.tx ? '　' + best.tx : '') + '</small>' : '');
   show('scrIntro', true);
 }
 const stepFace = (a, b) => { const d = b - a; return d === 1 ? 1 : d === -1 ? -1 : 0; };
@@ -320,7 +441,7 @@ function doHint() {
   }
   const n = w.path.length;
   G.hint = { cells: r.path.slice(n, n + 3), t: 0 };
-  save.lanterns--; G.hintUsed = true; persist(); updateHud(); sfx('hint');
+  save.lanterns--; G.hintUsed = true; persist('eco'); updateHud(); sfx('hint');
 }
 function askLantern() {
   openModal('<div class="mt">燈籠用完了</div><div style="font-size:18px;line-height:1.6">用 <b>' + PRICE.lantern + '</b> 金幣買一盞提示燈籠？<br><small style="color:#a3836a">你有 🪙 ' + save.coins + '</small></div>' +
@@ -328,7 +449,7 @@ function askLantern() {
     bindEl(card.querySelector('#mNo'), () => { sfx('click'); closeModal(); });
     bindEl(card.querySelector('#mYes'), () => {
       if (save.coins < PRICE.lantern) { sfx('bad'); flash('金幣不夠，先去逛幾攤吧'); return; }
-      save.coins -= PRICE.lantern; save.lanterns++; persist(); updateHud(); sfx('buy'); closeModal();
+      save.coins -= PRICE.lantern; save.lanterns++; persist('eco'); updateHud(); sfx('buy'); closeModal();
     });
   });
 }
@@ -346,12 +467,12 @@ function firework() {
 }
 function sparkle(x, y, c) { for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; G.fx.push({ k: 'spark', x, y, vx: Math.cos(a) * 110, vy: Math.sin(a) * 110, c: c || '#fff', t: 0, max: 0.55 }); } }
 function showResult() {
-  const def = G.def, st = G.win.stars, tm = Math.max(1, Math.round(G.win.time)), sn = snackOf(def);
+  const def = G.def, st = G.win.stars, tm = Math.max(1, Math.round(G.win.time)), t10 = Math.max(1, Math.min(36000, Math.round(G.win.time * 10))), sn = snackOf(def);
   let coins = 0, lan = 0, newSticker = false, lines = [];
   if (def.daily) {
     const prev = save.daily[def.day];
     if (!prev) { coins = 20; lan = 1; }
-    if (!prev || st > prev.s || (st === prev.s && tm < prev.t)) save.daily[def.day] = { s: st, t: tm };
+    if (betterDaily({ s: st, t: t10 }, prev)) save.daily[def.day] = { s: st, t: t10, up: false };
   } else {
     const prev = save.stars[def.id] || 0;
     if (!prev) { coins = 10 + st * 5; if (def.id % 10 === 0) lan = 2; }
@@ -361,12 +482,15 @@ function showResult() {
     if (!save.best[def.id] || tm < save.best[def.id]) save.best[def.id] = tm;
     if (!save.album[def.id]) { save.album[def.id] = 1; newSticker = true; if (save.eq.feat < 0) save.eq.feat = def.id; }
   }
-  save.coins += coins; save.lanterns += lan; persist();
+  save.coins += coins; save.lanterns += lan; persist('all');
   $('reTitle').textContent = newSticker ? '新小吃入手！' : def.daily ? '今日一筆完成！' : '吃到了！';
   $('reStars').innerHTML = [1, 2, 3].map(i => '<span class="st" data-i="' + i + '">★</span>').join('');
   const p = hiCanvas($('reSnack'), 150, 150);
   p.drawImage(A.stickerCanvas(sn, 300, D.SNACKS.indexOf(sn)), 0, 0, 150, 150);
-  lines.push('⏱ ' + fmtTime(tm) + '　<small>（三星 ' + fmtTime(def.par) + ' 內、不用提示）</small>');
+  lines.push('⏱ ' + (def.daily ? fmtT10(t10) : fmtTime(tm)) + '　<small>（三星 ' + fmtTime(def.par) + ' 內、不用提示）</small>');
+  if (def.daily && save.daily[def.day]) lines.push('<small>今日最佳：' + '⭐'.repeat(save.daily[def.day].s) + ' ' + fmtT10(save.daily[def.day].t) + '</small>');
+  show('reBoard', Cloud.on);
+  $('reBoard').textContent = def.daily ? '🏆 今日一筆排行榜' : '🏆 夜市排行榜';
   if (coins || lan) lines.push('🪙 +' + coins + (lan ? '　🏮 +' + lan : ''));
   if (G.hintUsed) lines.push('<small>用了提示，這次最多一顆星</small>');
   $('reInfo').innerHTML = lines.join('<br>');
@@ -628,10 +752,105 @@ function drawMenuBg() { A.sky(VW, VH, '#1b1640', '#3a2a5e', G.t); A.skyline(VW, 
 
 /* ================= screens ================= */
 function hideAll() { ['scrTitle', 'scrSelect', 'scrAlbum', 'stallHud', 'hud', 'scrIntro', 'scrPause', 'scrResult', 'scrHow', 'scrModal'].forEach(id => show(id, false)); }
-function goTitle() {
-  hideAll(); G.scene = 'title'; G.g = null; G.w = null; show('scrTitle', true);
+function refreshTitle() {
   $('tCoins').textContent = '🪙 ' + save.coins;
   const today = C.dayNumber(); $('dailyTag').textContent = save.daily[today] ? '✓ 已完成' : 'NEW';
+  $('bName').textContent = save.name ? '🐱 ' + save.name : '🐱 設定名稱'; $('bName').classList.toggle('unnamed', !save.name);
+}
+/* ---------- player name + leaderboard ---------- */
+let askedName = false;
+// same name = same progress: merge this device's copy of that name with the cloud copy
+async function login(name) {
+  if (name === save.name) { const ok = await Cloud.sync(); return { kind: 'same', ok }; }
+  storeProfile();
+  const profs = loadProfiles();
+  let cloud = null, offline = !Cloud.on;
+  if (Cloud.on) { try { cloud = await Cloud.get(name); } catch (e) { offline = true; } }
+  const prof = profs[name] ? cleanSave(profs[name]) : null;
+  let base, kind;
+  if (cloud) { base = prof ? mergeSave(prof, cloud) : cloud; kind = 'cloud'; }
+  else if (prof) { base = prof; kind = 'local'; }
+  else if (!save.name) { base = cleanSave(save); kind = 'claim'; }
+  else { base = cleanSave(null); kind = 'new'; }
+  base.name = name; base.sfx = save.sfx; base.bgm = save.bgm; for (const k in save.seen) base.seen[k] = 1;
+  save = base; persistQuiet();
+  let ok = false;
+  if (Cloud.on) ok = await Cloud.sync();
+  return { kind, ok, offline };
+}
+function openName(then) {
+  askedName = true;
+  const names = Object.keys(loadProfiles()).filter(n => n && n !== save.name).slice(0, 6);
+  openModal(`<button class="mx" id="mX">✕</button><div class="mt">你叫什麼名字？</div>
+    <div class="ms">取個名字就能登上線上排行榜！<br>換手機或電腦時輸入<b>同一個名稱</b>就能接著逛。</div>
+    <input id="nmIn" class="nm-in" maxlength="10" placeholder="最多 10 個字" autocomplete="off" value="${esc(save.name)}">
+    ${names.length ? '<div class="chips"><small>這台裝置玩過：</small>' + names.map(n => `<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('') + '</div>' : ''}
+    <div class="nm-msg" id="nmMsg"></div>
+    <button class="btn" id="nmOk">確定</button>${then && !save.name ? '<button class="btn alt" id="nmSkip">先不用，直接玩</button>' : ''}`, card => {
+    const inp = card.querySelector('#nmIn'), msg = card.querySelector('#nmMsg'), okb = card.querySelector('#nmOk');
+    let busy = false;
+    const go = async () => {
+      if (busy) return;
+      const name = cleanName(inp.value);
+      if (!name) { msg.textContent = '請輸入名稱（1～10 個字）'; inp.focus(); return; }
+      busy = true; okb.disabled = true; okb.textContent = Cloud.on ? '讀取雲端進度…' : '設定中…';
+      const r = await login(name);
+      closeModal();
+      const lv = clearedCount(save), st = totalStars(save);
+      if (r.kind === 'cloud' || (r.kind === 'same' && lv)) flash(`歡迎回來，${name}！已讀取進度：逛完 ${lv} 攤、⭐${st}`, 3000);
+      else if (r.kind === 'local') flash(`歡迎回來，${name}！` + (r.offline ? '（離線中，先用這台裝置的進度）' : ''), 3000);
+      else if (r.kind === 'claim' && lv) flash(`你好，${name}！目前的進度已經記在這個名稱下`, 3000);
+      else flash(`你好，${name}！一起去逛夜市吧～` + (r.offline ? '（離線中，連上網路後會自動同步）' : ''), 3000);
+      sfx('buy');
+      if (Cloud.on && !r.ok && !r.offline) setTimeout(() => flash('暫時連不上雲端，進度會先存在這台裝置', 2600), 3100);
+      onSaveChanged();
+      if (then) then();
+    };
+    bindEl(okb, go);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    card.querySelectorAll('.chip').forEach(b => bindEl(b, () => { inp.value = b.dataset.n; go(); }));
+    bindEl(card.querySelector('#mX'), () => { sfx('click'); closeModal(); });
+    const sk = card.querySelector('#nmSkip');
+    if (sk) bindEl(sk, () => { sfx('click'); closeModal(); then(); });
+    setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) { } }, 60);
+  });
+}
+function openBoard(tab) {
+  tab = tab || 'b';
+  const day = C.dayNumber();
+  const shell = body => `<button class="mx" id="mX">✕</button><div class="mt">🏆 排行榜</div>
+    <div class="tabs btabs"><button class="tab ${tab === 'b' ? 'on' : ''}" data-tab="b">⭐ 夜市榜</button><button class="tab ${tab === 'd' ? 'on' : ''}" data-tab="d">📅 今日一筆</button></div>
+    <div class="ms"><small>${tab === 'd' ? '今天全世界同一題：星星多的在前，一樣多就比誰快' : '比總星星數，一樣多就比逛完幾攤'}</small></div>
+    <div class="board" id="mBoard">${body}</div>
+    <button class="btn alt" id="mMe">🐱 ${save.name ? '玩家：' + esc(save.name) : '設定名稱，登上排行榜'}</button>`;
+  const mount = card => {
+    bindEl(card.querySelector('#mX'), () => { sfx('click'); closeModal(); });
+    bindEl(card.querySelector('#mMe'), () => { sfx('click'); openName(() => openBoard(tab)); });
+    card.querySelectorAll('[data-tab]').forEach(b => bindEl(b, () => { sfx('click'); openBoard(b.dataset.tab); }));
+  };
+  if (!Cloud.on) { openModal(shell('<p class="bmsg">線上排行榜還沒開通喔</p>'), mount); return; }
+  openModal(shell('<p class="bmsg">讀取中…🐾</p>'), mount);
+  const work = (save.name ? Cloud.sync() : Promise.resolve()).then(() => tab === 'd' ? Cloud.dailyBoard(day) : Cloud.board());
+  work.then(list => {
+    const on = document.querySelector('#mCard .tab.on');
+    if ($('scrModal').classList.contains('hide') || !on || on.dataset.tab !== tab) return;
+    if (tab === 'd') list.sort((a, b) => a.c - b.c || (a.d || 0) - (b.d || 0));
+    else list = list.filter(e => e.st > 0).sort((a, b) => b.st - a.st || b.lv - a.lv || (a.d || 0) - (b.d || 0));
+    const meI = save.name ? list.findIndex(e => e.n === save.name) : -1;
+    const medal = i => (i < 3 ? ['🥇', '🥈', '🥉'][i] : String(i + 1));
+    const row = (e, i) => `<div class="brow ${i === meI ? 'me' : ''}"><span class="rk">${medal(i)}</span><span class="bn">${esc(e.n)}</span>` +
+      (tab === 'd' ? `<span class="bv">${'★'.repeat(Math.min(3, e.s))}</span><span class="bl">${fmtT10(e.t)}</span>` : `<span class="bv">★${e.st}</span><span class="bl">${e.lv} 攤</span>`) + '</div>';
+    let html = list.slice(0, 50).map(row).join('');
+    if (meI >= 50) html += '<div class="bsep">⋯</div>' + row(list[meI], meI);
+    if (!list.length) html = '<p class="bmsg">還沒有人上榜，快來搶第一名！</p>';
+    if (save.name && meI < 0) html += `<p class="bmsg small">${tab === 'd' ? '完成今天的每日一筆' : '逛完第 1 攤'}就會出現在排行榜上</p>`;
+    $('mBoard').innerHTML = html;
+    const me = document.querySelector('#mBoard .brow.me'); if (me) me.scrollIntoView({ block: 'nearest' });
+  }).catch(() => { const b = $('mBoard'); if (b) b.innerHTML = '<p class="bmsg">連不上網路，等一下再試試看 😿</p>'; });
+}
+function goTitle() {
+  hideAll(); G.scene = 'title'; G.g = null; G.w = null; show('scrTitle', true);
+  refreshTitle();
   syncToggles();
   if (!save.seen.how) { save.seen.how = 1; persist(); setTimeout(() => openHow(0), 300); }
 }
@@ -682,7 +901,7 @@ function goAlbum() {
           '<div class="trow"><button class="btn gold" id="mFeat">' + (save.eq.feat === l.id ? '✓ 已是招牌菜' : '設成小攤招牌菜') + '</button></div>', card => {
           const q = hiCanvas(card.querySelector('#mCv'), 220, 220); q.drawImage(A.stickerCanvas(sn, 440, l.id - 1), 0, 0, 220, 220);
           bindEl(card.querySelector('#mX'), () => { sfx('click'); closeModal(); });
-          bindEl(card.querySelector('#mFeat'), () => { save.eq.feat = l.id; persist(); sfx('buy'); closeModal(); flash('「' + sn.n + '」擺上小攤了！'); });
+          bindEl(card.querySelector('#mFeat'), () => { save.eq.feat = l.id; persist('eco'); sfx('buy'); closeModal(); flash('「' + sn.n + '」擺上小攤了！'); });
         });
       });
       grid.appendChild(b);
@@ -725,7 +944,7 @@ function renderStall() {
       const sn = D.SNACKS[l.id - 1], b = document.createElement('button'); b.className = 'op' + (save.eq.feat === l.id ? ' eq' : '');
       const c = document.createElement('canvas'); b.appendChild(c); const p = hiCanvas(c, 64, 64); p.drawImage(A.stickerCanvas(sn, 160, l.id - 1), 0, 0, 64, 64);
       const d = document.createElement('div'); d.innerHTML = '<b>' + sn.n + '</b><small>' + (save.eq.feat === l.id ? '擺在攤上' : '點一下擺上去') + '</small>'; b.appendChild(d);
-      bindEl(b, () => { save.eq.feat = l.id; persist(); sfx('click'); renderStall(); });
+      bindEl(b, () => { save.eq.feat = l.id; persist('eco'); sfx('click'); renderStall(); });
       box.appendChild(b);
     }
     return;
@@ -749,7 +968,7 @@ function renderStall() {
         sfx('click');
         if (stallTab === 'deco') { if (save.eq.deco[i]) delete save.eq.deco[i]; else save.eq.deco[i] = 1; } else save.eq[stallTab] = i;
       }
-      persist(); renderStall();
+      persist('eco'); renderStall();
     });
     box.appendChild(b);
   });
@@ -757,7 +976,7 @@ function renderStall() {
     const b = document.createElement('button'); b.className = 'op';
     const c = document.createElement('canvas'); b.appendChild(c); const p = hiCanvas(c, 64, 64); withCtx(p, () => { fillRR(0, 0, 64, 64, 12, '#2c2346'); A.lantern(32, 33, 15, '#e74c3c', true, 0); });
     const d = document.createElement('div'); d.innerHTML = '<b>提示燈籠 ×1</b><small>🪙 ' + PRICE.lantern + '（有 ' + save.lanterns + ' 盞）</small>'; b.appendChild(d);
-    bindEl(b, () => { if (save.coins < PRICE.lantern) { sfx('bad'); flash('金幣不夠'); return; } save.coins -= PRICE.lantern; save.lanterns++; persist(); sfx('buy'); renderStall(); });
+    bindEl(b, () => { if (save.coins < PRICE.lantern) { sfx('bad'); flash('金幣不夠'); return; } save.coins -= PRICE.lantern; save.lanterns++; persist('eco'); sfx('buy'); renderStall(); });
     box.appendChild(b);
   }
 }
@@ -818,8 +1037,10 @@ function syncToggles() {
   $('tgSfx').textContent = save.sfx ? '🔊' : '🔇'; $('tgBgm').textContent = save.bgm ? '🎵' : '🔕';
 }
 // buttons fire on pointerup (a click can be swallowed right after a canvas drag on touch screens)
+// lastFire is shared: the browser's follow-up click after a touch must not hit a button that just appeared under the finger
+let lastFire = 0;
 function bindEl(el, fn) {
-  let down = false, lastFire = 0;
+  let down = false;
   const fire = e => { lastFire = performance.now(); audio(); startBgm(); fn(e); };
   el.addEventListener('pointerdown', e => { down = true; el._sy = e.clientY; e.stopPropagation(); });
   el.addEventListener('pointerleave', () => { down = false; });
@@ -828,8 +1049,12 @@ function bindEl(el, fn) {
   el.addEventListener('click', e => { if (performance.now() - lastFire > 600) fire(e); });
 }
 const bind = (id, fn) => bindEl($(id), fn);
-bind('bPlay', () => { sfx('click'); goSelect(); });
-bind('bDaily', () => { sfx('click'); const day = C.dayNumber(), pool = LV.daily, d = pool[day % pool.length]; startLevel(Object.assign({ id: 0, daily: true, day, ch: -1 }, d)); });
+bind('bPlay', () => { sfx('click'); if (Cloud.on && !save.name && !askedName) openName(goSelect); else goSelect(); });
+bind('bName', () => { sfx('click'); openName(); });
+bind('bBoard', () => { sfx('click'); openBoard('b'); });
+bind('reBoard', () => { sfx('click'); openBoard(G.def && G.def.daily ? 'd' : 'b'); });
+function dailyDef(day) { const pool = LV.daily, d = pool[day % pool.length]; return Object.assign({ id: 0, daily: true, day, ch: -1 }, d); }
+bind('bDaily', () => { sfx('click'); startLevel(dailyDef(C.dayNumber())); });
 bind('bStall', () => { sfx('click'); goStall(); });
 bind('bAlbum', () => { sfx('click'); goAlbum(); });
 bind('bHow', () => { sfx('click'); openHow(0); });
@@ -883,6 +1108,9 @@ resize();
 window.addEventListener('resize', resize);
 goTitle();
 requestAnimationFrame(frame);
+if (save.name) Cloud.schedule(600);
+window.addEventListener('online', () => Cloud.schedule(300));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Cloud.schedule(500); });
 
-window.MeowMarket = { vw: () => VW, vh: () => VH, land: () => LAND, G, C, D, A, LV, save: () => save, setSave: s => { save = cleanSave(s); persist(); }, cleanSave, startLevel, goTitle, goSelect, goAlbum, goStall, openHow, cellCenter, doHint, doUndo, showResult, persist };
+window.MeowMarket = { Cloud, dailyDef, stepTo, login, openName, openBoard, mergeSave, vw: () => VW, vh: () => VH, land: () => LAND, G, C, D, A, LV, save: () => save, setSave: s => { save = cleanSave(s); persist(); }, cleanSave, startLevel, goTitle, goSelect, goAlbum, goStall, openHow, cellCenter, doHint, doUndo, showResult, persist };
 })();
