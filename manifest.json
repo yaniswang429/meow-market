@@ -3,7 +3,7 @@
   "short_name": "喵喵夜市",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#1b1838",
   "theme_color": "#1b1838",
   "icons": [

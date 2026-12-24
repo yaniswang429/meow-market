@@ -4,8 +4,7 @@
 const C = window.MarketCore, D = window.MarketData, A = window.Art, LV = window.LEVELS;
 const { fillRR, strokeRR, circ, ring, ell, line, poly, text, textO, shade, alpha, hash, lg, rg, glow, paw, shine } = A;
 const $ = id => document.getElementById(id);
-const VW = 540;
-let VH = 1040;
+let VW = 540, VH = 1040, LAND = false; // landscape phones/tablets get a wide logical stage
 const cv = $('cv'), ctx = cv.getContext('2d');
 A.use(ctx);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -47,8 +46,10 @@ const snackOf = def => D.SNACKS[def.daily ? (def.day % D.SNACKS.length) : def.id
 let DPR = 1, SCALE = 1;
 function resize() {
   const st = $('stage'), iw = window.innerWidth, ih = window.innerHeight, dpr = window.devicePixelRatio || 1;
-  VH = Math.round(clamp(VW * ih / Math.max(1, iw), 1040, 1200));
-  st.style.height = VH + 'px';
+  LAND = iw > ih * 1.15;
+  if (LAND) { VH = 720; VW = Math.round(clamp(VH * iw / Math.max(1, ih), 960, 1600)); }
+  else { VW = 540; VH = Math.round(clamp(VW * ih / Math.max(1, iw), 1040, 1200)); }
+  st.style.width = VW + 'px'; st.style.height = VH + 'px'; st.classList.toggle('land', LAND);
   SCALE = Math.min(iw / VW, ih / VH);
   const left = Math.round((iw - VW * SCALE) / 2 * dpr) / dpr, top = Math.round((ih - VH * SCALE) / 2 * dpr) / dpr;
   st.style.left = left + 'px'; st.style.top = top + 'px';
@@ -165,11 +166,13 @@ function flash(msg, ms) {
 function show(id, on) { $(id).classList.toggle('hide', !on); }
 const anyPanel = () => ['scrIntro', 'scrPause', 'scrResult', 'scrHow', 'scrModal'].some(id => !$(id).classList.contains('hide'));
 
+const SIDE = 236;
 function layoutBoard() {
-  const g = G.g, top = 150, bot = VH - 118;
-  const cs = Math.floor(Math.min(104, (VW - 26) / g.W, (bot - top - 16) / g.H));
+  // landscape: info sidebar on the left (SIDE wide), buttons on the right (176), board uses the full height between
+  const g = G.g, top = LAND ? 16 : 150, bot = LAND ? VH - 16 : VH - 118, x0 = LAND ? SIDE : 0, x1 = LAND ? VW - 176 : VW;
+  const cs = Math.floor(Math.min(LAND ? 112 : 104, (x1 - x0 - 26) / g.W, (bot - top - 16) / g.H));
   const bw = cs * g.W, bh = cs * g.H;
-  G.L = { cs, x: Math.round((VW - bw) / 2), y: Math.round(top + (bot - top - bh) / 2), w: bw, h: bh };
+  G.L = { cs, x: Math.round(x0 + (x1 - x0 - bw) / 2), y: Math.round(top + (bot - top - bh) / 2), w: bw, h: bh };
 }
 const cellXY = i => [i % G.g.W, (i / G.g.W) | 0];
 function cellCenter(i) { const [x, y] = cellXY(i), L = G.L; return { x: L.x + (x + 0.5) * L.cs, y: L.y + (y + 0.5) * L.cs }; }
@@ -337,7 +340,7 @@ function startWin() {
   setTimeout(() => { if (G.scene === 'play' && G.win) showResult(); }, 2300);
 }
 function firework() {
-  const x = 80 + Math.random() * (VW - 160), y = 130 + Math.random() * 240, c = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff', '#ff7ae6'][Math.floor(Math.random() * 5)];
+  const x = (LAND ? SIDE : 0) + 80 + Math.random() * ((LAND ? VW - 176 - SIDE : VW) - 160), y = 130 + Math.random() * 240, c = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff', '#ff7ae6'][Math.floor(Math.random() * 5)];
   G.fx.push({ k: 'flash', x, y, c, t: 0, max: 0.35 });
   for (let r = 0; r < 2; r++) for (let i = 0; i < 30; i++) { const a = i / 30 * Math.PI * 2 + r * 0.1, sp = r ? 95 : 185; G.fx.push({ k: 'fw', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, c: r ? '#fff3c4' : c, t: 0, max: 1.2 + Math.random() * 0.3 }); }
 }
@@ -525,7 +528,29 @@ function drawBoard() {
   const atBed = w.head === g.E;
   A.cat(G.cat.x, G.cat.y + cs * 0.34, cs * 0.78, { t, face: G.cat.face, mood: G.win ? (G.win.t > 0.8 ? 'sleep' : 'happy') : atBed ? 'look' : wk ? 'walk' : '' });
 }
+function wrapText(s, maxW) { const out = []; let cur = ''; for (const ch of s) { if (ctx.measureText(cur + ch).width > maxW && cur) { out.push(cur); cur = ch; } else cur += ch; } if (cur) out.push(cur); return out; }
+function drawHudSide() { // landscape: everything stacked in the left sidebar
+  const def = G.def, w = G.w, X = 14, Wd = SIDE - 28;
+  const label = levelLabel(def), chc = def.daily ? '#7b52d6' : D.CHAPTERS[def.ch].col;
+  fillRR(X, 76, Wd, 40, 20, chc); strokeRR(X, 76, Wd, 40, 20, 'rgba(255,255,255,.4)', 2); text(label, X + Wd / 2, 96.5, 18, '#fff', 'center', '900');
+  const sn = snackOf(def);
+  text('今晚要吃：' + sn.n, X + Wd / 2, 136, 16, '#ffe2b8', 'center', '900');
+  const over = G.time > def.par;
+  fillRR(X, 156, Wd, 40, 20, 'rgba(0,0,0,.4)'); strokeRR(X, 156, Wd, 40, 20, over ? 'rgba(255,120,120,.6)' : 'rgba(255,215,120,.5)', 2);
+  text('⏱ ' + fmtTime(G.time) + '  /  ⭐⭐⭐ ' + fmtTime(def.par), X + Wd / 2, 176.5, 16, over ? '#ffb3b3' : '#ffe9a8', 'center', '900');
+  const left = w.left(), tot = G.g.total - 1, done = tot - left;
+  fillRR(X, 208, Wd, 24, 12, 'rgba(0,0,0,.45)');
+  if (done > 0) fillRR(X + 2, 210, (Wd - 4) * done / tot, 20, 10, lg(X, 0, X + Wd, 0, ['#ffb347', '#ffe066']));
+  textO(left > 0 ? '還差 ' + left + ' 攤' : '回到貓窩了！', X + Wd / 2, 220.5, 15, '#fff', '#5a3010', 4);
+  if (G.coach && !G.win) {
+    const msg = G.coach.msgs[Math.min(G.coach.step, G.coach.msgs.length - 1)];
+    ctx.font = '900 18px ' + A.FONT; const lines = wrapText(msg, Wd - 28), h = 22 + lines.length * 26;
+    fillRR(X, 250, Wd, h, 18, 'rgba(255,250,235,.96)'); strokeRR(X, 250, Wd, h, 18, '#ffb347', 2.5);
+    lines.forEach((l, i) => text(l, X + Wd / 2, 250 + 24 + i * 26, 18, '#6a3d1f', 'center', '900'));
+  }
+}
 function drawHudTop() {
+  if (LAND) return drawHudSide();
   const def = G.def, w = G.w;
   const label = levelLabel(def), chc = def.daily ? '#7b52d6' : D.CHAPTERS[def.ch].col;
   ctx.font = '900 19px ' + A.FONT; const lw = ctx.measureText(label).width + 30;
@@ -544,9 +569,9 @@ function drawHudTop() {
   if (G.coach && !G.win) {
     const msg = G.coach.msgs[Math.min(G.coach.step, G.coach.msgs.length - 1)];
     ctx.font = '900 19px ' + A.FONT; const mw = Math.min(VW - 40, ctx.measureText(msg).width + 36);
-    const y = 98;
-    fillRR(VW / 2 - mw / 2, y, mw, 40, 20, 'rgba(255,250,235,.96)'); strokeRR(VW / 2 - mw / 2, y, mw, 40, 20, '#ffb347', 2.5);
-    text(msg, VW / 2, y + 20.5, 19, '#6a3d1f', 'center', '900');
+    const y = 98, cx = LAND ? (VW - 176) / 2 : VW / 2;
+    fillRR(cx - mw / 2, y, mw, 40, 20, 'rgba(255,250,235,.96)'); strokeRR(cx - mw / 2, y, mw, 40, 20, '#ffb347', 2.5);
+    text(msg, cx, y + 20.5, 19, '#6a3d1f', 'center', '900');
   }
 }
 function drawHand() { // tutorial: a hand tracing the first steps
@@ -577,24 +602,27 @@ function drawPlay() {
 }
 // title: a lit street of stalls and 黑糖
 function drawTitle() {
-  A.sky(VW, VH, '#1b1640', '#3a2a5e', G.t, VW * 0.84, VH * 0.24);
-  A.skyline(VW, VH * 0.5, 160, 'rgba(12,9,30,.7)', 8, true);
+  // portrait: logo on top, menu below; landscape: logo + cat on the left half, menu on the right
+  const lw = LAND ? VW * 0.55 : VW, cx = lw / 2;
+  A.sky(VW, VH, '#1b1640', '#3a2a5e', G.t, LAND ? VW * 0.6 : VW * 0.84, VH * (LAND ? 0.14 : 0.24));
+  const gy = VH * (LAND ? 0.6 : 0.5);
+  A.skyline(VW, gy, 160, 'rgba(12,9,30,.7)', 8, true);
   A.bulbString(-10, 40, VW / 2, 30, 26, 10, G.t, ['#ffcf5c', '#ff6b6b', '#6bcb77', '#4d96ff']);
   A.bulbString(VW / 2, 30, VW + 10, 44, 26, 10, G.t + 2, ['#ff7ae6', '#ffcf5c', '#4d96ff']);
-  const gy = VH * 0.5;
   ctx.fillStyle = lg(0, gy, 0, VH, ['#2c2346', '#17122b']); ctx.fillRect(0, gy, VW, VH - gy);
-  const s = 118;
-  for (let i = 0; i < 5; i++) { const x = -20 + i * 116, lit = ((G.t * 1.2) % 7) > i * 0.4 || true; A.stall(x, gy - s * 0.82, s, i * 13 + 2, lit, G.t, 0); }
-  glow(VW / 2, gy + 40, 220, '#ffb347', 0.2);
-  A.cat(VW / 2, gy + 150, 170, { t: G.t, mood: Math.sin(G.t * 0.7) > 0.85 ? 'happy' : 'look' });
-  A.lantern(60, gy - 150, 18, '#e74c3c', true, G.t); A.lantern(VW - 60, gy - 150, 18, '#e74c3c', true, G.t);
+  const s = LAND ? 104 : 118, n = Math.ceil((VW + 40) / (s - 2));
+  for (let i = 0; i < n; i++) A.stall(-20 + i * (s - 2), gy - s * 0.82, s, i * 13 + 2, true, G.t, 0);
+  glow(cx, gy + 40, 220, '#ffb347', 0.2);
+  A.cat(cx, LAND ? VH - 24 : gy + 150, LAND ? 150 : 170, { t: G.t, mood: Math.sin(G.t * 0.7) > 0.85 ? 'happy' : 'look' });
+  A.lantern(cx - (LAND ? 190 : 210), gy - 150, 18, '#e74c3c', true, G.t); A.lantern(cx + (LAND ? 190 : 210), gy - 150, 18, '#e74c3c', true, G.t);
 }
 function drawStallScene() {
+  const gy = LAND ? 470 : 420, sw = LAND ? 430 : 400, sx = LAND ? (VW - 480 - sw) / 2 : 70, sy = LAND ? 110 : 110;
   A.sky(VW, VH, '#1b1640', '#3a2a5e', G.t);
-  A.skyline(VW, 420, 120, 'rgba(12,9,30,.7)', 5, true);
-  ctx.fillStyle = lg(0, 420, 0, VH, ['#2c2346', '#17122b']); ctx.fillRect(0, 420, VW, VH - 420);
+  A.skyline(VW, gy, 120, 'rgba(12,9,30,.7)', 5, true);
+  ctx.fillStyle = lg(0, gy, 0, VH, ['#2c2346', '#17122b']); ctx.fillRect(0, gy, VW, VH - gy);
   const feat = save.eq.feat > 0 ? A.stickerCanvas(D.SNACKS[save.eq.feat - 1], 160, save.eq.feat - 1) : null;
-  A.myStall(70, 110, 400, save.eq, G.t, feat);
+  A.myStall(sx, sy, sw, save.eq, G.t, feat);
 }
 function drawMenuBg() { A.sky(VW, VH, '#1b1640', '#3a2a5e', G.t); A.skyline(VW, VH * 0.55, 140, 'rgba(12,9,30,.6)', 2, true); }
 
@@ -856,5 +884,5 @@ window.addEventListener('resize', resize);
 goTitle();
 requestAnimationFrame(frame);
 
-window.MeowMarket = { G, C, D, A, LV, save: () => save, setSave: s => { save = cleanSave(s); persist(); }, cleanSave, startLevel, goTitle, goSelect, goAlbum, goStall, openHow, cellCenter, doHint, doUndo, showResult, persist };
+window.MeowMarket = { vw: () => VW, vh: () => VH, land: () => LAND, G, C, D, A, LV, save: () => save, setSave: s => { save = cleanSave(s); persist(); }, cleanSave, startLevel, goTitle, goSelect, goAlbum, goStall, openHow, cellCenter, doHint, doUndo, showResult, persist };
 })();
